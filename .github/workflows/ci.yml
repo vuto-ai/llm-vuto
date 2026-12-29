@@ -1,0 +1,46 @@
+# Public repository CI: runs strictly on GitHub-hosted ubuntu-latest (never self-hosted ARC).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Security, Compile and Plugin Tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Public OPSEC leak guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -inE 'zentara|vuto-voice-demo|vuto-rtx-1|213\.239\.186\.4|188\.239\.191\.117|meduse\.ai|boxline-ibkr|vuto_sk_[a-zA-Z0-9]{20,}|sk_live_[a-zA-Z0-9]{16,}' -- ':!.github/workflows/ci.yml'; then
+            echo "FAIL: Forbidden internal identifier or secret pattern found in public repository!"
+            exit 1
+          fi
+
+      - name: Compile-check and run pytest plugin tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile llm_vuto.py tests/*.py
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir --quiet -e . pytest
+          "$RUNNER_TEMP/venv/bin/pytest" -p no:cacheprovider -q
