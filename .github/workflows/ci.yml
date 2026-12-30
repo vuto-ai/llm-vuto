@@ -86,11 +86,38 @@ jobs:
           print(f"OK: scanned {len([f for f in files if f])} tracked files with zero security or hygiene violations.")
           PY
 
-      - name: Compile-check and run pytest plugin tests
+      - name: Compile-check, build wheel, verify plugin entry point, and run pytest
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m py_compile llm_vuto.py tests/*.py
+          python3 - <<'PY'
+          import tomllib
+
+          with open("pyproject.toml", "rb") as fh:
+              meta = tomllib.load(fh)
+          proj = meta["project"]
+          assert proj["name"] == "llm-vuto"
+          assert proj["version"]
+          assert proj["entry-points"]["llm"]["vuto"] == "llm_vuto"
+          print(f"OK: pyproject.toml metadata verified ({proj['name']} {proj['version']}).")
+          PY
+          python3 -m py_compile llm_vuto.py ./tests/*.py
+
+          # Simulate PyPI release wheel build and isolated non-editable install
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir --quiet -e . pytest
+          "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir --quiet --upgrade pip wheel pytest
+          mkdir -p "$RUNNER_TEMP/wheels"
+          "$RUNNER_TEMP/venv/bin/pip" wheel --no-deps --wheel-dir "$RUNNER_TEMP/wheels" .
+          whl="$(find "$RUNNER_TEMP/wheels" -maxdepth 1 -name 'llm_vuto-*.whl' -print -quit)"
+          test -s "$whl"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-cache-dir --quiet "$whl"
+          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          from importlib.metadata import entry_points
+
+          eps = [ep for ep in entry_points(group="llm") if ep.name == "vuto"]
+          assert len(eps) == 1, f"Expected llm entry point 'vuto', found {eps}"
+          mod = eps[0].load()
+          assert hasattr(mod, "register_models")
+          print(f"OK: built wheel registers llm plugin entry point: {eps[0]}")
+          PY
           "$RUNNER_TEMP/venv/bin/pytest" -p no:cacheprovider -q
